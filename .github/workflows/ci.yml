@@ -5,14 +5,48 @@ on:
     branches: [main]
   pull_request:
 
+# No job gets secrets: pull requests from forks run this same workflow.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.plan.outputs.web }}
+      api: ${{ steps.plan.outputs.api }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        name: Decide which jobs this change affects
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        # Pushes to main run everything. scripts/check.sh fails open when the diff is unknown.
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            CHECK_BASE="origin/$BASE_REF" scripts/check.sh --plan | tee -a "$GITHUB_OUTPUT"
+          else
+            scripts/check.sh --plan --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
   web:
     name: Web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -24,6 +58,8 @@ jobs:
 
   api:
     name: API
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -45,8 +81,8 @@ jobs:
       run:
         working-directory: apps/api
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: uv sync --locked
       - run: uv run ruff format --check .
       - run: uv run ruff check .
@@ -55,16 +91,76 @@ jobs:
 
   api-contract:
     name: API client is up to date
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm generate:api-client
       - name: Fail if the generated client changed
         run: git diff --exit-code -- packages/api-client
+
+  e2e:
+    name: E2E
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: travel_aid_test
+          POSTGRES_PASSWORD: local_test_only
+          POSTGRES_DB: travel_aid_e2e
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U travel_aid_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --locked
+        working-directory: apps/api
+      - run: pnpm --filter @travel-aid/web exec playwright install --with-deps chromium
+      # Builds the web app, migrates the service database, serves both, runs every e2e test.
+      - run: pnpm e2e
+      - name: Upload screenshots, traces and server logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-failure
+          path: |
+            apps/web/test-results/
+            apps/web/playwright-report/
+            apps/web/.e2e/logs/
+          retention-days: 7
+
+  check:
+    name: Check
+    if: ${{ always() }} # a cancelled run must still produce a failing check
+    needs: [changes, web, api, api-contract, e2e] # add every new job here
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass or be skipped on purpose
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

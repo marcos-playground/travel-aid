@@ -13,6 +13,11 @@
     "build": "pnpm --filter @travel-aid/web build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "generate:api-client": "pnpm --filter @travel-aid/api-client generate"
+    "generate:api-client": "pnpm --filter @travel-aid/api-client generate",
+    "check": "scripts/check.sh",
+    "e2e": "pnpm --filter @travel-aid/web e2e",
+    "e2e:db": "docker run -d --rm --name travel-aid-e2e-postgres -e POSTGRES_USER=travel_aid_test -e POSTGRES_PASSWORD=local_test_only -e POSTGRES_DB=travel_aid_e2e -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data postgres:17",
+    "serve:isolated": "node scripts/serve-isolated.mjs",
+    "doctor": "node scripts/doctor.mjs"
   }
 }

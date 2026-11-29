@@ -105,7 +105,12 @@ pnpm typecheck             # type-check TypeScript packages
 pnpm build                 # production build of the web app
 pnpm generate:api-client   # regenerate the TypeScript client after backend API changes
 pnpm --filter @travel-aid/web test  # stream decoder and analytics privacy tests (Node 24)
+pnpm check                 # lint, types and tests for what your branch changed (vs origin/main)
+pnpm e2e:db                # throwaway Postgres for e2e in Docker (once per boot)
+pnpm e2e                   # Playwright against the production build on :3200 and the API on :8200
 ```
+
+How changes are verified, and the rule for bug fixes, are in [AGENTS.md](AGENTS.md#verifying).
 
 Backend checks run from `apps/api` (see its [README](apps/api/README.md)).
 

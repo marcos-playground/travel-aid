@@ -5,6 +5,8 @@ import type { NextConfig } from "next";
 const apiUrl = process.env.API_URL ?? (process.env.VERCEL ? undefined : "http://127.0.0.1:8000");
 
 const nextConfig: NextConfig = {
+  // scripts/serve-isolated.mjs builds to .next/isolated so it never replaces the normal build.
+  distDir: process.env.NEXT_DIST_DIR ?? ".next",
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,

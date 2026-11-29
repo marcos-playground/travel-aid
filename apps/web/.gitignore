@@ -40,3 +40,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Playwright and the isolated launcher (scripts/serve-isolated.mjs)
+/test-results/
+/playwright-report/
+/.e2e/
