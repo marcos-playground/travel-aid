@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SeaBackdrop } from "@/components/sea-backdrop";
 import { TripPostmark } from "@/features/trip/components/trip-postmark";
 import { TripTags } from "@/features/trip/components/trip-tags";
@@ -6,7 +7,12 @@ import { TripProvider } from "@/features/trip/trip-provider";
 import { PlannerChat, type Message } from "./planner-chat";
 
 /** The planner screen: sea hero, pinned trip tags and the conversation. */
-export function PlannerPage({ initialTrip, initialMessages }: { initialTrip?: Trip; initialMessages?: Message[] }) {
+export function PlannerPage({ initialTrip, initialMessages, chat }: {
+  initialTrip?: Trip;
+  initialMessages?: Message[];
+  /** Replaces the conversation, for previews that render their own. */
+  chat?: ReactNode;
+}) {
   return (
     <TripProvider initialTrip={initialTrip}>
       <div className="relative overflow-hidden bg-[linear-gradient(165deg,var(--sea-deep)_0%,var(--sea-deep)_35%,var(--sea)_100%)] text-white">
@@ -39,7 +45,7 @@ export function PlannerPage({ initialTrip, initialMessages }: { initialTrip?: Tr
         <TripTags flightsOnly={!initialMessages} />
       </div>
       <main className="flex flex-1 flex-col">
-        <PlannerChat initialMessages={initialMessages} />
+        {chat ?? <PlannerChat initialMessages={initialMessages} />}
       </main>
     </TripProvider>
   );
