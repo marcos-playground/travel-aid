@@ -15,6 +15,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
+from travel_aid import debug_trace
 from travel_aid.infrastructure.sessions import SessionConflict, SessionRepository
 from travel_aid.observability import JourneyTrace, capture, flush, trace_context
 from travel_aid.planning.models import (
@@ -179,6 +180,33 @@ async def messages(command: TurnRequest, request: Request, repo: Repo) -> Stream
         await repo.save(token, current)
 
     async def execute() -> None:
+        with debug_trace.span(
+            "planning turn",
+            session_id=str(session.analyticsId),
+            input={
+                "text": command.text,
+                "patch": command.patch,
+                "retry": command.retry,
+                "timezone": command.timezone,
+            },
+            turn_id=str(command.requestId),
+            revision=session.revision,
+            trip_before=session.trip,
+            preferences_before=session.preferences,
+        ) as step:
+            await turn(step)
+            step.output(
+                {
+                    "status": session.status,
+                    "reply": session.messages[-1].text if session.messages else None,
+                    "trip": session.trip,
+                    "preferences": session.preferences,
+                    "recommendations": session.recommendations,
+                    "offerCount": len(session.offers),
+                }
+            )
+
+    async def turn(step: debug_trace.Step) -> None:
         started = time.monotonic()
         trace.event(
             "planning_turn_started",
@@ -195,6 +223,7 @@ async def messages(command: TurnRequest, request: Request, repo: Repo) -> Stream
         except Exception as error:
             logger.exception("Planning turn failed")
             session.status = "error"
+            step.failed(error)
             trace.error("planning_turn_failed", error)
             await emit(
                 PlanningEvent(

@@ -70,6 +70,33 @@ pnpm dev:web   # Next.js on http://localhost:3000
 The web app proxies `/api/*` to the backend, so the browser always talks to one origin.
 Check the connection at http://localhost:3000/api/health.
 
+### Tracing a planning turn locally (Arize Phoenix)
+
+To debug a planning turn step by step, send its full trace to a local
+[Phoenix](https://arize.com/docs/phoenix) server:
+
+```bash
+pnpm phoenix   # UI on http://localhost:6006; data stays in ~/.phoenix
+```
+
+Then set `PHOENIX_TRACING=true` in `apps/api/.env` and restart `pnpm dev`. Each chat turn
+appears in the `travel-aid` project as one trace. The **Sessions** tab groups the turns of one
+plan, so you can follow the whole user journey. Inside a turn:
+
+| Span | Shows |
+| --- | --- |
+| `planning turn` | The user's text or form edit, then the final status, reply and picks |
+| `ai: gather trip details` | The context sent to the model (local date, trip, preferences, recent messages, recommendations, offers) and the JSON it returned |
+| `validate: accepted` / `rejected` | The accepted trip, the airports searched, and anything still missing |
+| `search: cache decision` | Whether earlier results were reused, and why |
+| `google flights: <cabin>` | Offers kept, rows rejected with a reason, and duplicate fares that were dropped |
+| `google flights request: <sort>` | The filters sent to Fli, every Google Flights URL fetched (under Metadata), and the raw rows returned |
+| `ai: curate <category>` | The options and context the curator saw, and its picks with reasons |
+| `recommend: <category>` | The candidates, the final picks, and whether the rules or the model chose them |
+
+The `ChatOpenAI` spans show the exact prompts, token counts and latency. Traces contain
+unredacted user messages, so tracing only runs with `ENVIRONMENT=development`, never on Vercel.
+
 ## Common tasks
 
 ```bash

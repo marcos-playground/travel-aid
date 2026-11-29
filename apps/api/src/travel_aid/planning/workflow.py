@@ -16,6 +16,7 @@ from langgraph.errors import NodeCancelledError
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
+from travel_aid import debug_trace
 from travel_aid.observability import JourneyTrace, current_trace
 from travel_aid.planning.chat import PROMPT_VERSION, interpret
 from travel_aid.planning.curation import curate
@@ -120,8 +121,13 @@ async def run_turn(
             preferences = Preferences.model_validate(
                 session.preferences.model_dump() | preference_patch
             )
-        except ValidationError:
+        except ValidationError as error:
             trace.event("planning_validation_rejected", reason="invalid_field_value")
+            debug_trace.record(
+                "validate: rejected",
+                input={"tripPatch": patch, "preferencePatch": preference_patch},
+                output={"errors": error.errors(include_url=False)},
+            )
             return {
                 "question": "Please check those details: use 1–9 adults, a positive USD budget, "
                 "and valid flight preferences (stops, departure hour, or cabin).",
@@ -130,6 +136,11 @@ async def run_turn(
         errors = validate_trip(trip, local_time.date())
         if errors:
             trace.event("planning_validation_rejected", reason="invalid_trip_dates_or_route")
+            debug_trace.record(
+                "validate: rejected",
+                input={"trip": trip, "localDate": local_time.date()},
+                output={"errors": errors},
+            )
             return {"question": " ".join(errors), "codes": {}}
         session.trip = trip
         session.preferences = preferences
@@ -168,7 +179,8 @@ async def run_turn(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-        if key != session.searchKey:
+        key_changed = key != session.searchKey
+        if key_changed:
             session.offers = []
             session.recommendations = []
             session.selectedOfferId = None
@@ -189,6 +201,22 @@ async def run_turn(
             if not missing and not result.clarification
             else "planning_clarification_requested",
             has_flight_budget=trip.flightBudgetUsd is not None,
+        )
+        debug_trace.record(
+            "validate: accepted",
+            input={
+                "tripPatch": patch,
+                "preferencePatch": preference_patch,
+                "proposedAirports": result.airports,
+            },
+            output={
+                "trip": trip,
+                "preferences": preferences,
+                "searchAirports": codes,
+                "missing": missing,
+                "clarification": result.clarification,
+                "searchKeyChanged": key_changed,
+            },
         )
         await event("trip.updated")
         return {"codes": codes, "question": result.clarification or missing}
@@ -215,6 +243,16 @@ async def run_turn(
                 else "cache_reuse"
                 if cached
                 else "cache_miss",
+            )
+            debug_trace.record(
+                "search: cache decision",
+                output={
+                    "cached": cached,
+                    "moreOptions": more,
+                    "retry": command.retry,
+                    "searchRequested": state["interpretation"].searchRequested,
+                    "searchUpdatedAt": session.searchUpdatedAt,
+                },
             )
             if more:
                 session.searchDepth = min(10, session.searchDepth + 2)
@@ -287,6 +325,13 @@ async def run_turn(
                         trace.event("flight_search_failed", cabin=cabin)
                         return False
                     session.searchedCabins.append(cabin)
+                    unsuitable = [o for o in offers if not suitable(o, session.preferences)]
+                    if unsuitable:
+                        debug_trace.record(
+                            f"preferences filter: {cabin}",
+                            input={"preferences": session.preferences},
+                            output={"dropped": [debug_trace.brief(o) for o in unsuitable]},
+                        )
                     session.offers = list(
                         {
                             o.id: o
@@ -342,6 +387,32 @@ async def run_turn(
                     for offer in picks
                 ]
 
+            def record_picks(
+                category: Category,
+                candidates: list[Offer],
+                picks: list[Offer],
+                source: str,
+                **extra: object,
+            ) -> None:
+                if not debug_trace.enabled():
+                    return
+                reasons = {
+                    r.offerId: r.rationale
+                    for r in session.recommendations
+                    if r.category == category
+                }
+                debug_trace.record(
+                    f"recommend: {category}",
+                    input={
+                        "candidates": [debug_trace.brief(o) for o in candidates],
+                        "flightBudgetUsd": session.trip.flightBudgetUsd,
+                        **extra,
+                    },
+                    output={"picks": [debug_trace.brief(o, reasons.get(o.id)) for o in picks]},
+                    source=source,
+                    policy_version=POLICY_VERSION,
+                )
+
             # Budget and Mid-range need only the first cabin; the others search meanwhile.
             primary: Cabin = session.preferences.cabin or "economy"
             failed = not await search([primary])
@@ -362,6 +433,7 @@ async def run_turn(
                     session.recommendations += add("budget", picks, await reasons("budget", picks))
                     used |= {o.id for o in picks}
                     trace_picks("budget", picks, session.offers, "rules")
+                    record_picks("budget", session.offers, picks, "rules")
                     await event("flights.ready")
                     pool = mid_range_pool(session.offers, session.preferences, used)
                     chosen = await reasons("mid-range", pool, choose=True)
@@ -372,6 +444,9 @@ async def run_turn(
                     trace_picks(
                         "mid-range", picks, session.offers, "model" if by_model else "rules"
                     )
+                    record_picks(
+                        "mid-range", pool, picks, "model" if by_model else "rules", chosen=chosen
+                    )
                     await event("flights.ready")
                     if remaining:
                         failed = not await remaining
@@ -380,6 +455,7 @@ async def run_turn(
                         "luxury", picks, await reasons("luxury", picks), economy=economy
                     )
                     trace_picks("luxury", picks, session.offers, "rules")
+                    record_picks("luxury", session.offers, picks, "rules", economyFallback=economy)
                     await event("flights.ready")
             finally:
                 if remaining and not remaining.done():

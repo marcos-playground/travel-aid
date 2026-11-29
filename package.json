@@ -9,6 +9,7 @@
     "dev": "pnpm run --stream \"/^dev:(web|api)$/\"",
     "dev:web": "pnpm --filter @travel-aid/web dev",
     "dev:api": "cd apps/api && uv run fastapi dev",
+    "phoenix": "uvx --python 3.12 --from arize-phoenix==21.0.0 phoenix serve",
     "build": "pnpm --filter @travel-aid/web build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
+from travel_aid import debug_trace
 from travel_aid.planning.models import Category, Contract, Offer
 from travel_aid.recommendations.flights import longest_layover, stops
 from travel_aid.settings import get_settings
@@ -77,14 +78,20 @@ async def curate(
         max_retries=0,
     ).with_structured_output(Curation, method="json_schema", strict=True)
     task = CHOOSE if choose else EXPLAIN.format(category=category)
-    result = await model.ainvoke(
-        [
-            SystemMessage(content=INSTRUCTIONS + task),
-            HumanMessage(
-                content=json.dumps(
-                    {"context": context, "options": [summary(offer) for offer in offers]}
-                )
-            ),
-        ]
-    )
-    return Curation.model_validate(result).picks
+    payload = {"context": context, "options": [summary(offer) for offer in offers]}
+    with debug_trace.span(
+        f"ai: curate {category}",
+        input={"task": "choose" if choose else "explain", **payload},
+        model=settings.chat_model,
+        reasoning_effort=settings.curation_reasoning_effort,
+        prompt_version=PROMPT_VERSION,
+    ) as step:
+        result = await model.ainvoke(
+            [
+                SystemMessage(content=INSTRUCTIONS + task),
+                HumanMessage(content=json.dumps(payload)),
+            ]
+        )
+        picks = Curation.model_validate(result).picks
+        step.output(picks)
+    return picks

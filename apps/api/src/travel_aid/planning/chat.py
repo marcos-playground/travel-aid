@@ -6,6 +6,7 @@ from datetime import datetime
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
+from travel_aid import debug_trace
 from travel_aid.planning.models import Interpretation, Session
 from travel_aid.settings import get_settings
 
@@ -59,10 +60,18 @@ async def interpret(session: Session, text: str, local_time: datetime) -> Interp
         "recommendations": [r.model_dump() for r in session.recommendations],
         "offers": [o.model_dump() for o in session.offers[:9]],
     }
-    result = await model.ainvoke(
-        [
-            SystemMessage(content=INSTRUCTIONS),
-            HumanMessage(content=json.dumps({"context": context, "message": text})),
-        ]
-    )
-    return Interpretation.model_validate(result)
+    with debug_trace.span(
+        "ai: gather trip details",
+        input={"context": context, "message": text},
+        model=settings.chat_model,
+        prompt_version=PROMPT_VERSION,
+    ) as step:
+        result = await model.ainvoke(
+            [
+                SystemMessage(content=INSTRUCTIONS),
+                HumanMessage(content=json.dumps({"context": context, "message": text})),
+            ]
+        )
+        interpretation = Interpretation.model_validate(result)
+        step.output(interpretation)
+    return interpretation

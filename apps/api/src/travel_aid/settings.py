@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     posthog_project_key: str = ""
     posthog_host: str = ""
     posthog_capture_debug_content: bool = False
+    # Local-only, unredacted Phoenix traces; see debug_trace.py.
+    phoenix_tracing: bool = False
+    phoenix_collector_endpoint: str = "http://localhost:6006/v1/traces"
+    phoenix_project: str = "travel-aid"
 
 
 @lru_cache
